@@ -96,4 +96,4 @@ Alt det, du normalt retter, står samlet i `substitutions:` øverst i `panel-amo
 | `panel-amoled.yaml` | Hele ESPHome-konfigurationen |
 | `secrets.example.yaml` | Skabelon til din egen `secrets.yaml` |
 | `faces_preview.png` | Skitse af de 9 ansigter |
-| `.gitignore` | Holder `secrets.yaml` og build-filer ude af git |
+
