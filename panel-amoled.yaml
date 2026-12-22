@@ -1,0 +1,2983 @@
+# ============================================================================
+#  Waveshare ESP32-S3-Touch-AMOLED-2.16
+#  Home Assistant touch panel (face + Kontakter + Lys + Musik + Sensorer)
+#  + local wake word voice satellite
+#  Target: ESPHome 2026.12+ (mipi_spi board model, cst9220, LVGL 9)
+#
+#  Swipe left/right between pages. Tap the face (or press the side key)
+#  to talk. Tap a tile to toggle it.
+#
+#  BEFORE FIRST USE (full list: "Panel AMOLED: tjekliste til opsætning")
+#   1. Create secrets.yaml with: api_encryption_key (openssl rand -base64 32),
+#      ota_password, wifi_ssid, wifi_password, fallback_password
+#   2. Set name / friendly_name below (unique on your network)
+#   3. Set your own entities: k1..k4, l1..l4, music_entity
+#   4. Check time zone (time: section), texts, night hours, icons
+#   5. Flash over USB-C, add the device in Home Assistant with your API key
+#   6. HA: Settings > Devices & services > ESPHome > this device > Configure >
+#      tick "Allow the device to perform Home Assistant actions"
+#      (otherwise the tiles and music buttons do nothing)
+# ============================================================================
+
+substitutions:
+  # ╔══════════════════════════════════════════════════════════════════════╗
+  # ║  EDIT HERE: device, pages, entities, icons, face, power, texts       ║
+  # ║  Everything below the substitutions block can be left alone.         ║
+  # ╚══════════════════════════════════════════════════════════════════════╝
+  #
+  #  Pages, swipe left -> right:  Face | Kontakter | Lys | Musik | Sensorer
+  #
+  #  Icons: find one at https://pictogrammers.com/library/mdi/
+  #  copy its codepoint (e.g. F109F) and write it as "\U000F109F".
+  #  Every icon has its own font entry, so repeating an icon is fine.
+  #
+  #  Tiles toggle any on/off entity (switch., light., fan., input_boolean.).
+
+  # ── Device ───────────────────────────────────────────────────────────────
+  name: panel-amoled
+  friendly_name: Panel AMOLED
+
+  # ── Page 2: Kontakter ────────────────────────────────────────────────────
+  page_k_title: Kontakter
+  page_k_icon: "\U000F07E7"          # power-socket-eu
+
+  k1_name: Kaffemaskine
+  k1_entity: switch.din_entity_1
+  k1_icon: "\U000F109F"              # coffee-maker
+
+  k2_name: Julelys
+  k2_entity: switch.din_entity_2
+  k2_icon: "\U000F12BA"              # string-lights
+
+  k3_name: Håndklæde
+  k3_entity: switch.din_entity_3
+  k3_icon: "\U000F0438"              # radiator
+
+  k4_name: Udendørs
+  k4_entity: switch.din_entity_4
+  k4_icon: "\U000F07E7"              # power-socket-eu
+
+  # ── Page 3: Lys ──────────────────────────────────────────────────────────
+  page_l_title: Lys
+  page_l_icon: "\U000F1253"          # lightbulb-group
+
+  l1_name: Stue
+  l1_entity: light.din_entity_1
+  l1_icon: "\U000F04B9"              # sofa
+
+  l2_name: Køkken
+  l2_entity: light.din_entity_2
+  l2_icon: "\U000F0B7C"              # chef-hat
+
+  l3_name: Spisebord
+  l3_entity: light.din_entity_3
+  l3_icon: "\U000F0A70"              # silverware-fork-knife
+
+  l4_name: Kontor
+  l4_entity: light.din_entity_4
+  l4_icon: "\U000F1239"              # desk
+
+  # ── Page 4: Musik ────────────────────────────────────────────────────────
+  page_m_title: Musik
+  page_m_icon: "\U000F075A"          # music
+  music_entity: media_player.din_entity
+  music_name: Stue                   # shown top right on the page
+
+  # ── Page 5: Sensorer ─────────────────────────────────────────────────────
+  page_s_title: Sensorer
+  page_s_icon: "\U000F061A"          # chip
+
+  # ── Face ─────────────────────────────────────────────────────────────────
+  mood_every_s: "25"      # how often the face may pull a random funny face
+  mood_chance: "45"       # ... with this chance in %
+  mood_hold_s: "5"        # how long a funny face lasts
+  night_from: "23"        # sleepy face between these hours
+  night_to: "6"
+  # Motion (flip a sign to -1 if the eyes go the wrong way)
+  tilt_sign_x: "1"
+  tilt_sign_y: "1"
+  spin_sign: "-1"
+  gyro_wake_dps: "20"     # rotation (°/s) that makes the eyes start following
+  gyro_dizzy_dps: "400"   # shake/spin hard enough -> dizzy face
+
+  # ── Screen / battery (seconds, 0 = never) ────────────────────────────────
+  bat_dim_s: "20"
+  bat_off_s: "60"
+  usb_dim_s: "300"
+  usb_off_s: "0"
+
+  # ── Texts ────────────────────────────────────────────────────────────────
+  txt_on: "Tændt"
+  txt_off: "Slukket"
+  txt_busy: "Skifter…"
+  txt_unavail: "Utilgængelig"
+
+  # ── Colours ──────────────────────────────────────────────────────────────
+  c_amber: "0xFFA51F"
+  c_amber_bg: "0x3A2A12"
+  c_off_bg: "0x0F1626"
+  c_off_icon: "0x8296B4"
+  c_off_txt: "0x5D7FB3"
+  c_blue: "0x2E9BFF"
+  c_text: "0xE6E6E6"
+  c_dim: "0xB4B4B4"
+  c_mouth: "0xFF9A1F"
+
+# ════════════════════════════════════════════════════════════════════════════
+#  Nothing below needs editing for normal use
+# ════════════════════════════════════════════════════════════════════════════
+
+esphome:
+  name: ${name}
+  friendly_name: ${friendly_name}
+  min_version: 2026.12.0
+  on_boot:
+    - priority: 600
+      then:
+        # AXP2101: make sure the battery fuel gauge is enabled
+        - lambda: |-
+            auto r = id(axp2101).read_byte(0x18);
+            if (r.has_value()) id(axp2101).write_byte(0x18, *r | 0x08);
+            // ADC channels: VBAT, VBUS, VSYS, die temperature
+            auto a = id(axp2101).read_byte(0x30);
+            if (a.has_value()) id(axp2101).write_byte(0x30, *a | 0x1D);
+    - priority: -100
+      then:
+        - script.execute: update_status_left
+        - script.execute:
+            id: face_phase
+            p: 0
+
+esp32:
+  board: esp32-s3-devkitc-1
+  variant: esp32s3
+  flash_size: 16MB
+  cpu_frequency: 240MHz
+  framework:
+    type: esp-idf
+    sdkconfig_options:
+      CONFIG_ESP32S3_DATA_CACHE_64KB: "y"
+      CONFIG_ESP32S3_DATA_CACHE_LINE_64B: "y"
+
+psram:
+  mode: octal
+  speed: 80MHz
+
+logger:
+  hardware_uart: USB_SERIAL_JTAG
+  level: INFO                  # DEBUG would log every 50 ms IMU sample
+
+api:
+  encryption:
+    key: !secret api_encryption_key
+  on_client_connected:
+    then:
+      - script.execute: apply_wake_word
+  on_client_disconnected:
+    then:
+      - micro_wake_word.stop:
+      - voice_assistant.stop:
+
+ota:
+  - platform: esphome
+    password: !secret ota_password
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  power_save_mode: light       # big saving on battery; set to none if audio stutters
+  ap:
+    ssid: "${friendly_name} Fallback"
+    password: !secret fallback_password
+
+captive_portal:
+
+time:
+  - platform: homeassistant
+    id: ha_time
+    timezone: Europe/Copenhagen
+    on_time_sync:
+      - pcf85063.write_time:
+          id: rtc
+      - script.execute: update_clock
+    on_time:
+      - seconds: 0
+        then:
+          - script.execute: update_clock
+  - platform: pcf85063           # onboard RTC, keeps time without HA
+    id: rtc
+    i2c_id: bus_i2c
+    update_interval: never
+    on_time_sync:
+      - script.execute: update_clock
+
+# QMI8658 6-axis IMU
+motion:
+  - platform: qmi8658
+    id: imu
+    i2c_id: bus_i2c
+    address: 0x6B
+    update_interval: 50ms
+    accelerometer_range: 4G
+    gyroscope_range: 512DPS
+
+globals:
+  - id: screen_state      # 0 on, 1 dimmed, 2 off, 3/4 = off/dim requested
+    type: int
+    initial_value: "0"
+  - id: last_activity
+    type: uint32_t
+    initial_value: "0"
+  - id: wake_guard_until  # ignore the tap that woke the screen
+    type: uint32_t
+    initial_value: "0"
+  - id: expr              # 0 happy 1 laugh 2 sleepy 3 surprised 4 love 5 wink 6 side-eye 7 grumpy 8 dizzy
+    type: int
+    initial_value: "0"
+  - id: mood_target
+    type: int
+    initial_value: "0"
+  - id: face_following    # true while the eyes are driven by the IMU
+    type: bool
+    initial_value: "false"
+  - id: va_phase          # 0 idle, 1 listening, 2 thinking, 3 replying, 4 error, 5 muted
+    type: int
+    initial_value: "0"
+
+# ---------------------------------------------------------------------------
+#  Buses
+# ---------------------------------------------------------------------------
+i2c:
+  id: bus_i2c
+  sda: GPIO15
+  scl: GPIO14
+  frequency: 400kHz
+  scan: true
+
+i2c_device:
+  - id: axp2101
+    address: 0x34
+
+spi:
+  id: display_qspi
+  type: quad
+  clk_pin: GPIO38
+  data_pins: [GPIO4, GPIO5, GPIO6, GPIO7]
+
+i2s_audio:
+  - id: i2s_bus
+    i2s_lrclk_pin: GPIO45
+    i2s_bclk_pin: GPIO9
+    i2s_mclk_pin: GPIO42
+
+# ---------------------------------------------------------------------------
+#  Audio
+# ---------------------------------------------------------------------------
+audio_adc:
+  - platform: es7210
+    id: es7210_adc
+    bits_per_sample: 16bit
+    sample_rate: 16000
+    mic_gain: 30dB
+
+audio_dac:
+  - platform: es8311
+    id: es8311_dac
+    bits_per_sample: 16bit
+    sample_rate: 16000
+    use_mclk: true
+
+microphone:
+  - platform: i2s_audio
+    id: va_mic
+    i2s_audio_id: i2s_bus
+    adc_type: external
+    i2s_din_pin: GPIO10
+    pdm: false
+    sample_rate: 16000
+    bits_per_sample: 16bit
+    channel: left
+
+speaker:
+  - platform: i2s_audio
+    id: i2s_speaker
+    i2s_audio_id: i2s_bus
+    i2s_dout_pin: GPIO8
+    dac_type: external
+    audio_dac: es8311_dac
+    sample_rate: 16000        # shares BCLK/LRCK with the mics -> same rate
+    bits_per_sample: 16bit
+    channel: mono
+    buffer_duration: 100ms
+
+  - platform: mixer
+    id: spk_mixer
+    output_speaker: i2s_speaker
+    num_channels: 1
+    source_speakers:
+      - id: announcement_mixer_input
+      - id: media_mixer_input
+
+  - platform: resampler
+    id: announcement_resampler
+    output_speaker: announcement_mixer_input
+  - platform: resampler
+    id: media_resampler
+    output_speaker: media_mixer_input
+
+media_player:
+  - platform: speaker
+    id: speaker_media_player
+    name: Media Player
+    volume_min: 0.4
+    volume_max: 0.95
+    announcement_pipeline:
+      speaker: announcement_resampler
+      format: FLAC
+      num_channels: 1
+      sample_rate: 16000
+    media_pipeline:
+      speaker: media_resampler
+      format: FLAC
+      num_channels: 1
+      sample_rate: 16000
+    files:
+      - id: wake_sound
+        file: https://github.com/esphome/home-assistant-voice-pe/raw/dev/sounds/wake_word_triggered.flac
+    on_announcement:
+      - switch.turn_on: speaker_amp
+      - mixer_speaker.apply_ducking:
+          id: media_mixer_input
+          decibel_reduction: 20
+          duration: 0.0s
+    on_state:
+      - if:
+          condition:
+            or:
+              - media_player.is_playing:
+              - media_player.is_announcing:
+          then:
+            - switch.turn_on: speaker_amp
+          else:
+            - script.execute: amp_off_later
+      - if:
+          condition:
+            and:
+              - not:
+                  voice_assistant.is_running:
+              - not:
+                  media_player.is_announcing:
+          then:
+            - mixer_speaker.apply_ducking:
+                id: media_mixer_input
+                decibel_reduction: 0
+                duration: 1.0s
+
+micro_wake_word:
+  id: mww
+  microphone:
+    microphone: va_mic
+    channels: 0
+    gain_factor: 4
+  vad:
+  models:
+    - model: okay_nabu
+    - model: hey_jarvis
+  on_wake_word_detected:
+    - media_player.speaker.play_on_device_media_file:
+        media_file: wake_sound
+        announcement: true
+    - delay: 300ms
+    - voice_assistant.start:
+        wake_word: !lambda return wake_word;
+
+voice_assistant:
+  id: va
+  microphone:
+    microphone: va_mic
+    channels: 0
+    gain_factor: 4
+  media_player: speaker_media_player
+  micro_wake_word: mww
+  use_wake_word: false
+  noise_suppression_level: 2
+  auto_gain: 31dBFS
+  on_listening:
+    - lvgl.label.update:
+        id: va_text
+        text: ""
+    - script.execute:
+        id: face_phase
+        p: 1
+  on_stt_end:
+    - lvgl.label.update:
+        id: va_text
+        text: !lambda return x;
+    - script.execute:
+        id: face_phase
+        p: 2
+  on_tts_start:
+    - lvgl.label.update:
+        id: va_text
+        text: !lambda return x;
+    - script.execute:
+        id: face_phase
+        p: 3
+  on_error:
+    - script.execute:
+        id: face_phase
+        p: 4
+    - delay: 3s
+    - script.execute: back_to_idle
+  on_end:
+    - wait_until:
+        not:
+          media_player.is_announcing:
+    - script.execute: back_to_idle
+  on_timer_finished:
+    - media_player.speaker.play_on_device_media_file:
+        media_file: wake_sound
+        announcement: true
+
+# ---------------------------------------------------------------------------
+#  Screen brightness, power saver, mute
+# ---------------------------------------------------------------------------
+light:
+  - platform: mipi_spi
+    id: screen_light
+    name: Skærm
+    display_id: amoled
+    restore_mode: RESTORE_DEFAULT_ON
+    default_transition_length: 400ms
+    on_state:
+      - script.execute: update_status_left
+
+switch:
+  - platform: gpio
+    id: speaker_amp
+    pin:
+      number: GPIO46
+      ignore_strapping_warning: true
+    restore_mode: ALWAYS_OFF     # only powered while sound plays
+    internal: true
+
+  - platform: template
+    id: ww_on_battery
+    name: Vækkeord på batteri
+    icon: mdi:microphone-message
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+    entity_category: config
+    on_turn_on:
+      - script.execute: apply_wake_word
+    on_turn_off:
+      - script.execute: apply_wake_word
+
+  - platform: template
+    id: saver
+    name: Strømsparer
+    icon: mdi:leaf
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+    on_turn_on:
+      - script.execute: screen_wake
+      - light.turn_on:
+          id: screen_light
+          brightness: 20%
+      - script.execute: update_status_left
+    on_turn_off:
+      - script.execute: screen_wake
+      - light.turn_on:
+          id: screen_light
+          brightness: 100%
+      - script.execute: update_status_left
+
+  - platform: template
+    id: mute
+    name: Mute
+    icon: mdi:microphone-off
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+    entity_category: config
+    on_turn_on:
+      - micro_wake_word.stop:
+      - voice_assistant.stop:
+      - script.execute:
+          id: face_phase
+          p: 5
+    on_turn_off:
+      - script.execute: back_to_idle
+
+# ---------------------------------------------------------------------------
+#  Sensors: Wi-Fi, battery (AXP2101), HA states
+# ---------------------------------------------------------------------------
+sensor:
+  - platform: wifi_signal
+    id: wifi_rssi
+    name: Wi-Fi signal
+    update_interval: 30s
+    entity_category: diagnostic
+    on_value:
+      - lvgl.label.update:
+          id: sv_wifi
+          text: !lambda return str_sprintf("%.0f dBm", x);
+      - lvgl.label.update:
+          id: sb_wifi
+          text: !lambda |-
+            if (std::isnan(x)) return "\U000F05AA";
+            if (x > -55) return "\U000F0928";
+            if (x > -67) return "\U000F0925";
+            if (x > -78) return "\U000F0922";
+            return "\U000F091F";
+
+  - platform: template
+    id: battery_level
+    name: Batteri
+    unit_of_measurement: "%"
+    device_class: battery
+    state_class: measurement
+    accuracy_decimals: 0
+    update_interval: 30s
+    lambda: |-
+      auto st = id(axp2101).read_byte(0x00);       // bit3 = battery present
+      if (!st.has_value() || !(*st & 0x08)) return NAN;
+      auto p = id(axp2101).read_byte(0xA4);        // fuel gauge %
+      if (!p.has_value()) return NAN;
+      return (float) std::min<uint8_t>(*p, 100);
+    on_value:
+      - script.execute: update_battery
+      - lvgl.label.update:
+          id: sv_batt
+          text: !lambda |-
+            if (std::isnan(x)) return std::string("Intet batteri");
+            return str_sprintf("%.0f %%%s", x, id(charging).state ? " · lader" : "");
+
+  # ---------- Onboard sensors (also shown on the Sensorer page) ----------
+  - platform: template
+    id: batt_voltage
+    name: Batterispænding
+    unit_of_measurement: V
+    device_class: voltage
+    state_class: measurement
+    accuracy_decimals: 2
+    entity_category: diagnostic
+    update_interval: 10s
+    lambda: |-
+      auto st = id(axp2101).read_byte(0x00);
+      if (!st.has_value() || !(*st & 0x08)) return NAN;
+      auto h = id(axp2101).read_byte(0x34), l = id(axp2101).read_byte(0x35);
+      if (!h.has_value() || !l.has_value()) return NAN;
+      return (((*h & 0x3F) << 8) | *l) / 1000.0f;
+    on_value:
+      - lvgl.label.update:
+          id: sv_bv
+          text: !lambda |-
+            return std::isnan(x) ? std::string("–") : str_sprintf("%.2f V", x);
+
+  - platform: template
+    id: vbus_voltage
+    name: USB-spænding
+    unit_of_measurement: V
+    device_class: voltage
+    state_class: measurement
+    accuracy_decimals: 2
+    entity_category: diagnostic
+    update_interval: 10s
+    lambda: |-
+      auto h = id(axp2101).read_byte(0x38), l = id(axp2101).read_byte(0x39);
+      if (!h.has_value() || !l.has_value()) return NAN;
+      return (((*h & 0x3F) << 8) | *l) / 1000.0f;
+    on_value:
+      - lvgl.label.update:
+          id: sv_vbus
+          text: !lambda return str_sprintf("%.2f V", x);
+
+  - platform: template
+    id: sys_voltage
+    name: Systemspænding
+    unit_of_measurement: V
+    device_class: voltage
+    state_class: measurement
+    accuracy_decimals: 2
+    entity_category: diagnostic
+    update_interval: 10s
+    lambda: |-
+      auto h = id(axp2101).read_byte(0x3A), l = id(axp2101).read_byte(0x3B);
+      if (!h.has_value() || !l.has_value()) return NAN;
+      return (((*h & 0x3F) << 8) | *l) / 1000.0f;
+    on_value:
+      - lvgl.label.update:
+          id: sv_vsys
+          text: !lambda return str_sprintf("%.2f V", x);
+
+  - platform: template
+    id: pmu_temp
+    name: PMU temperatur
+    unit_of_measurement: °C
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 1
+    entity_category: diagnostic
+    update_interval: 30s
+    lambda: |-
+      auto h = id(axp2101).read_byte(0x3C), l = id(axp2101).read_byte(0x3D);
+      if (!h.has_value() || !l.has_value()) return NAN;
+      int raw = ((*h & 0x3F) << 8) | *l;
+      return 22.0f + (7274 - raw) / 20.0f;
+    on_value:
+      - lvgl.label.update:
+          id: sv_pmu
+          text: !lambda return str_sprintf("%.1f °C", x);
+
+  - platform: qmi8658
+    qmi8658_id: imu
+    id: imu_temp
+    name: IMU temperatur
+    entity_category: diagnostic
+    filters:
+      - throttle_average: 30s
+    on_raw_value:
+      - lvgl.label.update:
+          id: sv_imu
+          text: !lambda return str_sprintf("%.1f °C", x);
+
+  - platform: internal_temperature
+    id: cpu_temp
+    name: CPU temperatur
+    entity_category: diagnostic
+    update_interval: 30s
+    on_value:
+      - lvgl.label.update:
+          id: sv_cpu
+          text: !lambda return str_sprintf("%.1f °C", x);
+
+  - platform: motion
+    motion_id: imu
+    type: pitch
+    id: imu_pitch
+    name: Hældning (pitch)
+    filters:
+      - throttle_average: 10s
+  - platform: motion
+    motion_id: imu
+    type: roll
+    id: imu_roll
+    name: Hældning (roll)
+    filters:
+      - throttle_average: 10s
+    on_raw_value:
+      - lvgl.label.update:
+          id: sv_tilt
+          text: !lambda |-
+            return str_sprintf("%.0f° / %.0f°", id(imu_pitch).get_raw_state(), x);
+
+  - platform: motion
+    motion_id: imu
+    type: acceleration_x
+    id: acc_x
+    name: Acceleration X
+    disabled_by_default: true
+    filters:
+      - throttle_average: 10s
+  - platform: motion
+    motion_id: imu
+    type: acceleration_y
+    id: acc_y
+    name: Acceleration Y
+    disabled_by_default: true
+    filters:
+      - throttle_average: 10s
+  - platform: motion
+    motion_id: imu
+    type: acceleration_z
+    id: acc_z
+    name: Acceleration Z
+    disabled_by_default: true
+    filters:
+      - throttle_average: 10s
+    on_raw_value:
+      - lvgl.label.update:
+          id: sv_acc
+          text: !lambda |-
+            return str_sprintf("%.2f %.2f %.2f g", id(acc_x).get_raw_state(), id(acc_y).get_raw_state(), x);
+
+  - platform: motion
+    motion_id: imu
+    type: angular_rate_x
+    id: gyr_x
+    name: Rotation X
+    disabled_by_default: true
+    filters:
+      - throttle_average: 10s
+  - platform: motion
+    motion_id: imu
+    type: angular_rate_y
+    id: gyr_y
+    name: Rotation Y
+    disabled_by_default: true
+    filters:
+      - throttle_average: 10s
+  - platform: motion
+    motion_id: imu
+    type: angular_rate_z
+    id: gyr_z
+    name: Rotation Z
+    disabled_by_default: true
+    filters:
+      - throttle_average: 10s
+    on_raw_value:
+      - lvgl.label.update:
+          id: sv_gyr
+          text: !lambda |-
+            return str_sprintf("%.0f %.0f %.0f °/s", id(gyr_x).get_raw_state(), id(gyr_y).get_raw_state(), x);
+
+  - platform: uptime
+    id: up
+    name: Oppetid
+    entity_category: diagnostic
+    update_interval: 30s
+    on_value:
+      - lvgl.label.update:
+          id: sv_up
+          text: !lambda |-
+            unsigned s = (unsigned) x;
+            if (s >= 86400) return str_sprintf("%ud %ut", s / 86400, (s % 86400) / 3600);
+            return str_sprintf("%ut %um", s / 3600, (s % 3600) / 60);
+
+  - platform: homeassistant
+    id: music_vol
+    entity_id: ${music_entity}
+    attribute: volume_level
+    on_value:
+      - lvgl.slider.update:
+          id: music_vol_slider
+          value: !lambda return x * 100.0f;
+
+binary_sensor:
+  - platform: template
+    id: charging
+    name: Lader
+    device_class: battery_charging
+    entity_category: diagnostic
+    on_state:
+      - script.execute: update_battery
+
+  - platform: template
+    id: usb_power
+    name: USB strøm
+    device_class: plug
+    entity_category: diagnostic
+    on_state:
+      - script.execute: screen_wake
+      - script.execute: apply_wake_word
+
+  - platform: gpio
+    id: user_key
+    name: Sideknap
+    pin:
+      number: GPIO18
+      mode: INPUT_PULLUP
+      inverted: true
+    on_click:
+      - script.execute: screen_wake
+      - script.execute: toggle_assist
+
+  - platform: homeassistant
+    id: k1_ha
+    entity_id: ${k1_entity}
+    on_state:
+      - script.execute:
+          id: paint_tile
+          btn: k1
+  - platform: homeassistant
+    id: k2_ha
+    entity_id: ${k2_entity}
+    on_state:
+      - script.execute:
+          id: paint_tile
+          btn: k2
+  - platform: homeassistant
+    id: k3_ha
+    entity_id: ${k3_entity}
+    on_state:
+      - script.execute:
+          id: paint_tile
+          btn: k3
+  - platform: homeassistant
+    id: k4_ha
+    entity_id: ${k4_entity}
+    on_state:
+      - script.execute:
+          id: paint_tile
+          btn: k4
+  - platform: homeassistant
+    id: l1_ha
+    entity_id: ${l1_entity}
+    on_state:
+      - script.execute:
+          id: paint_tile
+          btn: l1
+  - platform: homeassistant
+    id: l2_ha
+    entity_id: ${l2_entity}
+    on_state:
+      - script.execute:
+          id: paint_tile
+          btn: l2
+  - platform: homeassistant
+    id: l3_ha
+    entity_id: ${l3_entity}
+    on_state:
+      - script.execute:
+          id: paint_tile
+          btn: l3
+  - platform: homeassistant
+    id: l4_ha
+    entity_id: ${l4_entity}
+    on_state:
+      - script.execute:
+          id: paint_tile
+          btn: l4
+
+text_sensor:
+  - platform: homeassistant
+    id: music_state
+    entity_id: ${music_entity}
+    on_value:
+      - lvgl.label.update:
+          id: music_play_icon
+          text: !lambda |-
+            return x == "playing" ? "\U000F03E4" : "\U000F040A";
+      - lvgl.label.update:
+          id: music_status
+          text: !lambda |-
+            if (x == "playing") return "Afspiller";
+            if (x == "paused") return "Pause";
+            if (x == "idle") return "Klar";
+            if (x == "off") return "Slukket";
+            if (x == "unavailable") return "Utilgængelig";
+            return x;
+  - platform: homeassistant
+    id: music_title
+    entity_id: ${music_entity}
+    attribute: media_title
+    on_value:
+      - lvgl.label.update:
+          id: music_title_lbl
+          text: !lambda |-
+            return x.empty() ? std::string("Intet spiller") : x;
+  - platform: homeassistant
+    id: music_artist
+    entity_id: ${music_entity}
+    attribute: media_artist
+    on_value:
+      - lvgl.label.update:
+          id: music_artist_lbl
+          text: !lambda return x;
+
+# ---------------------------------------------------------------------------
+#  Display, touch, fonts
+# ---------------------------------------------------------------------------
+display:
+  - platform: mipi_spi
+    id: amoled
+    model: WAVESHARE-ESP32-S3-TOUCH-AMOLED-2.16
+    spi_id: display_qspi
+    bus_mode: quad
+    brightness: 208
+    auto_clear_enabled: false
+    update_interval: never
+
+touchscreen:
+  - platform: cst9220
+    id: touch
+    i2c_id: bus_i2c
+    interrupt_pin: GPIO11
+    reset_pin: GPIO40
+    on_touch:
+      - if:
+          condition:
+            lambda: return id(screen_state) == 2;
+          then:
+            - lambda: id(wake_guard_until) = millis() + 700;
+      - script.execute: screen_wake
+
+font:
+  - file: "gfonts://Montserrat@500"
+    id: f_status
+    size: 22
+    glyphsets: [GF_Latin_Core]
+  - file: "gfonts://Montserrat@500"
+    id: f_head
+    size: 34
+    glyphsets: [GF_Latin_Core]
+  - file: "gfonts://Montserrat@500"
+    id: f_name
+    size: 25
+    glyphsets: [GF_Latin_Core]
+  - file: "gfonts://Montserrat@500"
+    id: f_state
+    size: 23
+    glyphsets: [GF_Latin_Core]
+  - file:
+      type: web
+      url: https://cdn.jsdelivr.net/npm/@mdi/font@7.4.47/fonts/materialdesignicons-webfont.ttf
+    id: mdi_40
+    size: 40
+    glyphs: [
+      "\U000F04AE",  # skip-previous
+      "\U000F04AD",  # skip-next
+    ]
+  - file:
+      type: web
+      url: https://cdn.jsdelivr.net/npm/@mdi/font@7.4.47/fonts/materialdesignicons-webfont.ttf
+    id: mdi_heart
+    size: 64
+    glyphs: ["\U000F02D1"]   # heart (love face)
+  # one small font per editable icon (so icons may repeat)
+  - file:
+      type: web
+      url: https://cdn.jsdelivr.net/npm/@mdi/font@7.4.47/fonts/materialdesignicons-webfont.ttf
+    id: ico_pk
+    size: 40
+    glyphs: ["${page_k_icon}"]
+  - file:
+      type: web
+      url: https://cdn.jsdelivr.net/npm/@mdi/font@7.4.47/fonts/materialdesignicons-webfont.ttf
+    id: ico_pl
+    size: 40
+    glyphs: ["${page_l_icon}"]
+  - file:
+      type: web
+      url: https://cdn.jsdelivr.net/npm/@mdi/font@7.4.47/fonts/materialdesignicons-webfont.ttf
+    id: ico_pm
+    size: 40
+    glyphs: ["${page_m_icon}"]
+  - file:
+      type: web
+      url: https://cdn.jsdelivr.net/npm/@mdi/font@7.4.47/fonts/materialdesignicons-webfont.ttf
+    id: ico_ps
+    size: 40
+    glyphs: ["${page_s_icon}"]
+  - file:
+      type: web
+      url: https://cdn.jsdelivr.net/npm/@mdi/font@7.4.47/fonts/materialdesignicons-webfont.ttf
+    id: ico_k1
+    size: 40
+    glyphs: ["${k1_icon}"]
+  - file:
+      type: web
+      url: https://cdn.jsdelivr.net/npm/@mdi/font@7.4.47/fonts/materialdesignicons-webfont.ttf
+    id: ico_k2
+    size: 40
+    glyphs: ["${k2_icon}"]
+  - file:
+      type: web
+      url: https://cdn.jsdelivr.net/npm/@mdi/font@7.4.47/fonts/materialdesignicons-webfont.ttf
+    id: ico_k3
+    size: 40
+    glyphs: ["${k3_icon}"]
+  - file:
+      type: web
+      url: https://cdn.jsdelivr.net/npm/@mdi/font@7.4.47/fonts/materialdesignicons-webfont.ttf
+    id: ico_k4
+    size: 40
+    glyphs: ["${k4_icon}"]
+  - file:
+      type: web
+      url: https://cdn.jsdelivr.net/npm/@mdi/font@7.4.47/fonts/materialdesignicons-webfont.ttf
+    id: ico_l1
+    size: 40
+    glyphs: ["${l1_icon}"]
+  - file:
+      type: web
+      url: https://cdn.jsdelivr.net/npm/@mdi/font@7.4.47/fonts/materialdesignicons-webfont.ttf
+    id: ico_l2
+    size: 40
+    glyphs: ["${l2_icon}"]
+  - file:
+      type: web
+      url: https://cdn.jsdelivr.net/npm/@mdi/font@7.4.47/fonts/materialdesignicons-webfont.ttf
+    id: ico_l3
+    size: 40
+    glyphs: ["${l3_icon}"]
+  - file:
+      type: web
+      url: https://cdn.jsdelivr.net/npm/@mdi/font@7.4.47/fonts/materialdesignicons-webfont.ttf
+    id: ico_l4
+    size: 40
+    glyphs: ["${l4_icon}"]
+  - file:
+      type: web
+      url: https://cdn.jsdelivr.net/npm/@mdi/font@7.4.47/fonts/materialdesignicons-webfont.ttf
+    id: mdi_64
+    size: 64
+    glyphs: ["\U000F040A", "\U000F03E4"]   # play, pause
+  - file:
+      type: web
+      url: https://cdn.jsdelivr.net/npm/@mdi/font@7.4.47/fonts/materialdesignicons-webfont.ttf
+    id: mdi_24
+    size: 24
+    glyphs: [
+      "\U000F091F", "\U000F0922", "\U000F0925", "\U000F0928",  # wifi strength 1-4
+      "\U000F05AA",  # wifi-off
+      "\U000F057F", "\U000F057E",  # volume low/high
+    ]
+
+# ---------------------------------------------------------------------------
+#  UI
+# ---------------------------------------------------------------------------
+lvgl:
+  displays: amoled
+  touchscreens: touch
+  buffer_size: 25%
+  bg_color: 0x000000
+  default_font: f_state
+  on_idle:
+    timeout: 45s
+    then:
+      - lvgl.tileview.select:
+          id: tv
+          tile_id: tile_face
+          animated: true
+
+  # Status bar, visible on every page
+  top_layer:
+    widgets:
+      - label:
+          id: sb_left
+          align: TOP_LEFT
+          x: 42
+          y: 16
+          text_font: f_status
+          text_color: ${c_dim}
+          text: ""
+      - label:
+          id: sb_time
+          align: TOP_MID
+          x: 40
+          y: 16
+          text_font: f_status
+          text_color: ${c_dim}
+          text: "--:--"
+      - obj:
+          id: sb_right
+          align: TOP_RIGHT
+          x: -36
+          y: 12
+          width: SIZE_CONTENT
+          height: 32
+          bg_opa: TRANSP
+          border_width: 0
+          pad_all: 0
+          scrollable: false
+          clickable: false
+          layout:
+            type: flex
+            flex_flow: ROW
+            flex_align_cross: CENTER
+            pad_column: 6
+          widgets:
+            - label:
+                id: sb_wifi
+                text_font: mdi_24
+                text_color: ${c_dim}
+                text: "\U000F05AA"
+            - label:
+                id: sb_batt_txt
+                text_font: f_status
+                text_color: ${c_dim}
+                text: ""
+            - obj:
+                id: sb_batt
+                width: 34
+                height: 17
+                radius: 4
+                border_width: 2
+                border_color: ${c_dim}
+                bg_opa: TRANSP
+                pad_all: 0
+                scrollable: false
+                clickable: false
+                widgets:
+                  - obj:
+                      id: sb_batt_fill
+                      align: LEFT_MID
+                      x: 2
+                      width: 4
+                      height: 9
+                      radius: 2
+                      border_width: 0
+                      bg_color: 0xF4C430
+                      scrollable: false
+                      clickable: false
+            - obj:
+                id: sb_batt_nub
+                width: 3
+                height: 7
+                radius: 1
+                border_width: 0
+                bg_color: ${c_dim}
+                clickable: false
+
+  pages:
+    - id: main_page
+      bg_color: 0x000000
+      widgets:
+        - tileview:
+            id: tv
+            width: 100%
+            height: 100%
+            bg_opa: TRANSP
+            scrollbar_mode: "OFF"
+            tiles:
+              # -------------------------------------------------- face
+              - id: tile_face
+                row: 0
+                column: 0
+                dir: HOR
+                widgets:
+                  - obj:
+                      id: face_area
+                      width: 100%
+                      height: 100%
+                      bg_opa: TRANSP
+                      border_width: 0
+                      pad_all: 0
+                      scrollable: false
+                      on_short_click:
+                        - script.execute: toggle_assist
+                      on_long_press:                  # long press = show the next funny face
+                        - script.execute: demo_next
+                      widgets:
+                        - obj:
+                            id: eye_l
+                            align: CENTER
+                            x: -88
+                            y: -20
+                            width: 150
+                            height: 150
+                            radius: 75
+                            bg_color: 0xF2F2F2
+                            border_width: 0
+                            border_color: ${c_blue}
+                            pad_all: 0
+                            scrollable: false
+                            clickable: false
+                            widgets:
+                              - obj:
+                                  id: pupil_l
+                                  align: CENTER
+                                  x: 0
+                                  y: 12
+                                  width: 62
+                                  height: 62
+                                  radius: 31
+                                  bg_color: 0x0A0A0A
+                                  border_width: 0
+                                  pad_all: 0
+                                  scrollable: false
+                                  clickable: false
+                                  widgets:
+                                    - obj:
+                                        align: TOP_LEFT
+                                        x: 13
+                                        y: 11
+                                        width: 17
+                                        height: 17
+                                        radius: 9
+                                        bg_color: 0xFFFFFF
+                                        border_width: 0
+                                        clickable: false
+                              - label:
+                                  id: heart_l
+                                  hidden: true
+                                  align: CENTER
+                                  y: 4
+                                  text_font: mdi_heart
+                                  text_color: 0xFF3B5C
+                                  text: "\U000F02D1"
+                                  transform_pivot_x: 50%
+                                  transform_pivot_y: 50%
+                              - arc:
+                                  id: dz_l1
+                                  hidden: true
+                                  align: CENTER
+                                  width: 118
+                                  height: 118
+                                  start_angle: 0
+                                  end_angle: 280
+                                  value: 0
+                                  adjustable: false
+                                  clickable: false
+                                  arc_color: 0x1A1A1A
+                                  arc_width: 11
+                                  arc_rounded: true
+                                  indicator:
+                                    arc_opa: TRANSP
+                                  knob:
+                                    bg_opa: TRANSP
+                              - arc:
+                                  id: dz_l2
+                                  hidden: true
+                                  align: CENTER
+                                  width: 62
+                                  height: 62
+                                  start_angle: 0
+                                  end_angle: 230
+                                  value: 0
+                                  adjustable: false
+                                  clickable: false
+                                  arc_color: 0x1A1A1A
+                                  arc_width: 10
+                                  arc_rounded: true
+                                  indicator:
+                                    arc_opa: TRANSP
+                                  knob:
+                                    bg_opa: TRANSP
+                        - arc:
+                            id: happy_l
+                            hidden: true
+                            align: CENTER
+                            x: -88
+                            y: 10
+                            width: 120
+                            height: 120
+                            start_angle: 205
+                            end_angle: 335
+                            value: 0
+                            adjustable: false
+                            clickable: false
+                            arc_color: 0xF2F2F2
+                            arc_width: 16
+                            arc_rounded: true
+                            indicator:
+                              arc_opa: TRANSP
+                            knob:
+                              bg_opa: TRANSP
+                        - obj:
+                            id: brow_l
+                            hidden: true
+                            align: CENTER
+                            x: -88
+                            y: -118
+                            width: 100
+                            height: 16
+                            radius: 8
+                            bg_color: 0xE8E8E8
+                            border_width: 0
+                            clickable: false
+                            transform_pivot_x: 50%
+                            transform_pivot_y: 50%
+                        - obj:
+                            id: blush_l
+                            hidden: true
+                            align: CENTER
+                            x: -150
+                            y: 72
+                            width: 52
+                            height: 24
+                            radius: 12
+                            bg_color: 0xFF6F91
+                            bg_opa: 55%
+                            border_width: 0
+                            clickable: false
+                        - obj:
+                            id: eye_r
+                            align: CENTER
+                            x: 88
+                            y: -20
+                            width: 150
+                            height: 150
+                            radius: 75
+                            bg_color: 0xF2F2F2
+                            border_width: 0
+                            border_color: ${c_blue}
+                            pad_all: 0
+                            scrollable: false
+                            clickable: false
+                            widgets:
+                              - obj:
+                                  id: pupil_r
+                                  align: CENTER
+                                  x: 0
+                                  y: 12
+                                  width: 62
+                                  height: 62
+                                  radius: 31
+                                  bg_color: 0x0A0A0A
+                                  border_width: 0
+                                  pad_all: 0
+                                  scrollable: false
+                                  clickable: false
+                                  widgets:
+                                    - obj:
+                                        align: TOP_LEFT
+                                        x: 13
+                                        y: 11
+                                        width: 17
+                                        height: 17
+                                        radius: 9
+                                        bg_color: 0xFFFFFF
+                                        border_width: 0
+                                        clickable: false
+                              - label:
+                                  id: heart_r
+                                  hidden: true
+                                  align: CENTER
+                                  y: 4
+                                  text_font: mdi_heart
+                                  text_color: 0xFF3B5C
+                                  text: "\U000F02D1"
+                                  transform_pivot_x: 50%
+                                  transform_pivot_y: 50%
+                              - arc:
+                                  id: dz_r1
+                                  hidden: true
+                                  align: CENTER
+                                  width: 118
+                                  height: 118
+                                  start_angle: 0
+                                  end_angle: 280
+                                  value: 0
+                                  adjustable: false
+                                  clickable: false
+                                  arc_color: 0x1A1A1A
+                                  arc_width: 11
+                                  arc_rounded: true
+                                  indicator:
+                                    arc_opa: TRANSP
+                                  knob:
+                                    bg_opa: TRANSP
+                              - arc:
+                                  id: dz_r2
+                                  hidden: true
+                                  align: CENTER
+                                  width: 62
+                                  height: 62
+                                  start_angle: 0
+                                  end_angle: 230
+                                  value: 0
+                                  adjustable: false
+                                  clickable: false
+                                  arc_color: 0x1A1A1A
+                                  arc_width: 10
+                                  arc_rounded: true
+                                  indicator:
+                                    arc_opa: TRANSP
+                                  knob:
+                                    bg_opa: TRANSP
+                        - arc:
+                            id: happy_r
+                            hidden: true
+                            align: CENTER
+                            x: 88
+                            y: 10
+                            width: 120
+                            height: 120
+                            start_angle: 205
+                            end_angle: 335
+                            value: 0
+                            adjustable: false
+                            clickable: false
+                            arc_color: 0xF2F2F2
+                            arc_width: 16
+                            arc_rounded: true
+                            indicator:
+                              arc_opa: TRANSP
+                            knob:
+                              bg_opa: TRANSP
+                        - obj:
+                            id: brow_r
+                            hidden: true
+                            align: CENTER
+                            x: 88
+                            y: -118
+                            width: 100
+                            height: 16
+                            radius: 8
+                            bg_color: 0xE8E8E8
+                            border_width: 0
+                            clickable: false
+                            transform_pivot_x: 50%
+                            transform_pivot_y: 50%
+                        - obj:
+                            id: blush_r
+                            hidden: true
+                            align: CENTER
+                            x: 150
+                            y: 72
+                            width: 52
+                            height: 24
+                            radius: 12
+                            bg_color: 0xFF6F91
+                            bg_opa: 55%
+                            border_width: 0
+                            clickable: false
+                        - arc:
+                            id: mouth_smile
+                            hidden: false
+                            align: CENTER
+                            y: 60
+                            width: 84
+                            height: 84
+                            start_angle: 40
+                            end_angle: 140
+                            value: 0
+                            adjustable: false
+                            clickable: false
+                            arc_color: ${c_mouth}
+                            arc_width: 9
+                            arc_rounded: true
+                            indicator:
+                              arc_opa: TRANSP
+                            knob:
+                              bg_opa: TRANSP
+                        - arc:
+                            id: mouth_grin
+                            hidden: true
+                            align: CENTER
+                            y: 46
+                            width: 116
+                            height: 116
+                            start_angle: 15
+                            end_angle: 165
+                            value: 0
+                            adjustable: false
+                            clickable: false
+                            arc_color: ${c_mouth}
+                            arc_width: 12
+                            arc_rounded: true
+                            indicator:
+                              arc_opa: TRANSP
+                            knob:
+                              bg_opa: TRANSP
+                        - arc:
+                            id: mouth_frown
+                            hidden: true
+                            align: CENTER
+                            y: 140
+                            width: 84
+                            height: 84
+                            start_angle: 220
+                            end_angle: 320
+                            value: 0
+                            adjustable: false
+                            clickable: false
+                            arc_color: ${c_mouth}
+                            arc_width: 9
+                            arc_rounded: true
+                            indicator:
+                              arc_opa: TRANSP
+                            knob:
+                              bg_opa: TRANSP
+                        - obj:
+                            id: tongue
+                            hidden: true
+                            align: CENTER
+                            y: 118
+                            width: 30
+                            height: 26
+                            radius: 13
+                            bg_color: 0xFF6F91
+                            border_width: 0
+                            clickable: false
+                        - obj:
+                            id: mouth_open
+                            hidden: true
+                            align: CENTER
+                            y: 104
+                            width: 44
+                            height: 40
+                            radius: 22
+                            bg_opa: TRANSP
+                            border_width: 9
+                            border_color: ${c_mouth}
+                            clickable: false
+                        - obj:
+                            id: mouth_flat
+                            hidden: true
+                            align: CENTER
+                            y: 104
+                            width: 64
+                            height: 9
+                            radius: 5
+                            bg_color: ${c_mouth}
+                            border_width: 0
+                            clickable: false
+                        - label:
+                            id: zzz
+                            hidden: true
+                            align: CENTER
+                            x: 150
+                            y: -110
+                            text_font: f_head
+                            text_color: 0x8FA8FF
+                            text: "z Z"
+                        - label:
+                            id: va_text
+                            align: BOTTOM_MID
+                            y: -26
+                            width: 420
+                            long_mode: DOT
+                            max_height: 60
+                            text_align: CENTER
+                            text_font: f_state
+                            text_color: ${c_dim}
+                            text: ""
+              - id: tile_kontakter
+                row: 0
+                column: 1
+                dir: HOR
+                widgets:
+                  - label:
+                      x: 30
+                      y: 62
+                      text_font: ico_pk
+                      text_color: ${c_blue}
+                      text: "${page_k_icon}"
+                  - label:
+                      x: 80
+                      y: 64
+                      text_font: f_head
+                      text_color: ${c_text}
+                      text: ${page_k_title}
+                  - button:
+                      id: k1_btn
+                      x: 24
+                      y: 118
+                      width: 209
+                      height: 160
+                      radius: 20
+                      border_width: 0
+                      shadow_width: 0
+                      pad_all: 16
+                      bg_color: ${c_off_bg}
+                      text_color: ${c_off_icon}
+                      pressed:
+                        bg_color: 0x1F2A40
+                      checked:
+                        bg_color: ${c_amber_bg}
+                        text_color: ${c_amber}
+                      on_click:
+                        - lvgl.label.update:
+                            id: k1_state
+                            text: ${txt_busy}
+                            text_color: ${c_blue}
+                        - homeassistant.action:
+                            action: homeassistant.toggle
+                            data:
+                              entity_id: ${k1_entity}
+                        - delay: 6s
+                        - script.execute:
+                            id: paint_tile
+                            btn: k1
+                      widgets:
+                        - label:
+                            align: TOP_LEFT
+                            text_font: ico_k1
+                            text: "${k1_icon}"
+                        - label:
+                            align: BOTTOM_LEFT
+                            y: -30
+                            text_font: f_name
+                            text_color: ${c_text}
+                            text: ${k1_name}
+                        - label:
+                            id: k1_state
+                            align: BOTTOM_LEFT
+                            text_font: f_state
+                            text_color: ${c_off_txt}
+                            text: "…"
+                  - button:
+                      id: k2_btn
+                      x: 247
+                      y: 118
+                      width: 209
+                      height: 160
+                      radius: 20
+                      border_width: 0
+                      shadow_width: 0
+                      pad_all: 16
+                      bg_color: ${c_off_bg}
+                      text_color: ${c_off_icon}
+                      pressed:
+                        bg_color: 0x1F2A40
+                      checked:
+                        bg_color: ${c_amber_bg}
+                        text_color: ${c_amber}
+                      on_click:
+                        - lvgl.label.update:
+                            id: k2_state
+                            text: ${txt_busy}
+                            text_color: ${c_blue}
+                        - homeassistant.action:
+                            action: homeassistant.toggle
+                            data:
+                              entity_id: ${k2_entity}
+                        - delay: 6s
+                        - script.execute:
+                            id: paint_tile
+                            btn: k2
+                      widgets:
+                        - label:
+                            align: TOP_LEFT
+                            text_font: ico_k2
+                            text: "${k2_icon}"
+                        - label:
+                            align: BOTTOM_LEFT
+                            y: -30
+                            text_font: f_name
+                            text_color: ${c_text}
+                            text: ${k2_name}
+                        - label:
+                            id: k2_state
+                            align: BOTTOM_LEFT
+                            text_font: f_state
+                            text_color: ${c_off_txt}
+                            text: "…"
+                  - button:
+                      id: k3_btn
+                      x: 24
+                      y: 292
+                      width: 209
+                      height: 160
+                      radius: 20
+                      border_width: 0
+                      shadow_width: 0
+                      pad_all: 16
+                      bg_color: ${c_off_bg}
+                      text_color: ${c_off_icon}
+                      pressed:
+                        bg_color: 0x1F2A40
+                      checked:
+                        bg_color: ${c_amber_bg}
+                        text_color: ${c_amber}
+                      on_click:
+                        - lvgl.label.update:
+                            id: k3_state
+                            text: ${txt_busy}
+                            text_color: ${c_blue}
+                        - homeassistant.action:
+                            action: homeassistant.toggle
+                            data:
+                              entity_id: ${k3_entity}
+                        - delay: 6s
+                        - script.execute:
+                            id: paint_tile
+                            btn: k3
+                      widgets:
+                        - label:
+                            align: TOP_LEFT
+                            text_font: ico_k3
+                            text: "${k3_icon}"
+                        - label:
+                            align: BOTTOM_LEFT
+                            y: -30
+                            text_font: f_name
+                            text_color: ${c_text}
+                            text: ${k3_name}
+                        - label:
+                            id: k3_state
+                            align: BOTTOM_LEFT
+                            text_font: f_state
+                            text_color: ${c_off_txt}
+                            text: "…"
+                  - button:
+                      id: k4_btn
+                      x: 247
+                      y: 292
+                      width: 209
+                      height: 160
+                      radius: 20
+                      border_width: 0
+                      shadow_width: 0
+                      pad_all: 16
+                      bg_color: ${c_off_bg}
+                      text_color: ${c_off_icon}
+                      pressed:
+                        bg_color: 0x1F2A40
+                      checked:
+                        bg_color: ${c_amber_bg}
+                        text_color: ${c_amber}
+                      on_click:
+                        - lvgl.label.update:
+                            id: k4_state
+                            text: ${txt_busy}
+                            text_color: ${c_blue}
+                        - homeassistant.action:
+                            action: homeassistant.toggle
+                            data:
+                              entity_id: ${k4_entity}
+                        - delay: 6s
+                        - script.execute:
+                            id: paint_tile
+                            btn: k4
+                      widgets:
+                        - label:
+                            align: TOP_LEFT
+                            text_font: ico_k4
+                            text: "${k4_icon}"
+                        - label:
+                            align: BOTTOM_LEFT
+                            y: -30
+                            text_font: f_name
+                            text_color: ${c_text}
+                            text: ${k4_name}
+                        - label:
+                            id: k4_state
+                            align: BOTTOM_LEFT
+                            text_font: f_state
+                            text_color: ${c_off_txt}
+                            text: "…"
+              - id: tile_lys
+                row: 0
+                column: 2
+                dir: HOR
+                widgets:
+                  - label:
+                      x: 30
+                      y: 62
+                      text_font: ico_pl
+                      text_color: ${c_blue}
+                      text: "${page_l_icon}"
+                  - label:
+                      x: 80
+                      y: 64
+                      text_font: f_head
+                      text_color: ${c_text}
+                      text: ${page_l_title}
+                  - button:
+                      id: l1_btn
+                      x: 24
+                      y: 118
+                      width: 209
+                      height: 160
+                      radius: 20
+                      border_width: 0
+                      shadow_width: 0
+                      pad_all: 16
+                      bg_color: ${c_off_bg}
+                      text_color: ${c_off_icon}
+                      pressed:
+                        bg_color: 0x1F2A40
+                      checked:
+                        bg_color: ${c_amber_bg}
+                        text_color: ${c_amber}
+                      on_click:
+                        - lvgl.label.update:
+                            id: l1_state
+                            text: ${txt_busy}
+                            text_color: ${c_blue}
+                        - homeassistant.action:
+                            action: homeassistant.toggle
+                            data:
+                              entity_id: ${l1_entity}
+                        - delay: 6s
+                        - script.execute:
+                            id: paint_tile
+                            btn: l1
+                      widgets:
+                        - label:
+                            align: TOP_LEFT
+                            text_font: ico_l1
+                            text: "${l1_icon}"
+                        - label:
+                            align: BOTTOM_LEFT
+                            y: -30
+                            text_font: f_name
+                            text_color: ${c_text}
+                            text: ${l1_name}
+                        - label:
+                            id: l1_state
+                            align: BOTTOM_LEFT
+                            text_font: f_state
+                            text_color: ${c_off_txt}
+                            text: "…"
+                  - button:
+                      id: l2_btn
+                      x: 247
+                      y: 118
+                      width: 209
+                      height: 160
+                      radius: 20
+                      border_width: 0
+                      shadow_width: 0
+                      pad_all: 16
+                      bg_color: ${c_off_bg}
+                      text_color: ${c_off_icon}
+                      pressed:
+                        bg_color: 0x1F2A40
+                      checked:
+                        bg_color: ${c_amber_bg}
+                        text_color: ${c_amber}
+                      on_click:
+                        - lvgl.label.update:
+                            id: l2_state
+                            text: ${txt_busy}
+                            text_color: ${c_blue}
+                        - homeassistant.action:
+                            action: homeassistant.toggle
+                            data:
+                              entity_id: ${l2_entity}
+                        - delay: 6s
+                        - script.execute:
+                            id: paint_tile
+                            btn: l2
+                      widgets:
+                        - label:
+                            align: TOP_LEFT
+                            text_font: ico_l2
+                            text: "${l2_icon}"
+                        - label:
+                            align: BOTTOM_LEFT
+                            y: -30
+                            text_font: f_name
+                            text_color: ${c_text}
+                            text: ${l2_name}
+                        - label:
+                            id: l2_state
+                            align: BOTTOM_LEFT
+                            text_font: f_state
+                            text_color: ${c_off_txt}
+                            text: "…"
+                  - button:
+                      id: l3_btn
+                      x: 24
+                      y: 292
+                      width: 209
+                      height: 160
+                      radius: 20
+                      border_width: 0
+                      shadow_width: 0
+                      pad_all: 16
+                      bg_color: ${c_off_bg}
+                      text_color: ${c_off_icon}
+                      pressed:
+                        bg_color: 0x1F2A40
+                      checked:
+                        bg_color: ${c_amber_bg}
+                        text_color: ${c_amber}
+                      on_click:
+                        - lvgl.label.update:
+                            id: l3_state
+                            text: ${txt_busy}
+                            text_color: ${c_blue}
+                        - homeassistant.action:
+                            action: homeassistant.toggle
+                            data:
+                              entity_id: ${l3_entity}
+                        - delay: 6s
+                        - script.execute:
+                            id: paint_tile
+                            btn: l3
+                      widgets:
+                        - label:
+                            align: TOP_LEFT
+                            text_font: ico_l3
+                            text: "${l3_icon}"
+                        - label:
+                            align: BOTTOM_LEFT
+                            y: -30
+                            text_font: f_name
+                            text_color: ${c_text}
+                            text: ${l3_name}
+                        - label:
+                            id: l3_state
+                            align: BOTTOM_LEFT
+                            text_font: f_state
+                            text_color: ${c_off_txt}
+                            text: "…"
+                  - button:
+                      id: l4_btn
+                      x: 247
+                      y: 292
+                      width: 209
+                      height: 160
+                      radius: 20
+                      border_width: 0
+                      shadow_width: 0
+                      pad_all: 16
+                      bg_color: ${c_off_bg}
+                      text_color: ${c_off_icon}
+                      pressed:
+                        bg_color: 0x1F2A40
+                      checked:
+                        bg_color: ${c_amber_bg}
+                        text_color: ${c_amber}
+                      on_click:
+                        - lvgl.label.update:
+                            id: l4_state
+                            text: ${txt_busy}
+                            text_color: ${c_blue}
+                        - homeassistant.action:
+                            action: homeassistant.toggle
+                            data:
+                              entity_id: ${l4_entity}
+                        - delay: 6s
+                        - script.execute:
+                            id: paint_tile
+                            btn: l4
+                      widgets:
+                        - label:
+                            align: TOP_LEFT
+                            text_font: ico_l4
+                            text: "${l4_icon}"
+                        - label:
+                            align: BOTTOM_LEFT
+                            y: -30
+                            text_font: f_name
+                            text_color: ${c_text}
+                            text: ${l4_name}
+                        - label:
+                            id: l4_state
+                            align: BOTTOM_LEFT
+                            text_font: f_state
+                            text_color: ${c_off_txt}
+                            text: "…"
+              - id: tile_music
+                row: 0
+                column: 3
+                dir: HOR
+                widgets:
+                  - label:
+                      x: 30
+                      y: 62
+                      text_font: ico_pm
+                      text_color: ${c_blue}
+                      text: "${page_m_icon}"
+                  - label:
+                      x: 80
+                      y: 64
+                      text_font: f_head
+                      text_color: ${c_text}
+                      text: ${page_m_title}
+                  - label:
+                      align: TOP_RIGHT
+                      x: -34
+                      y: 74
+                      text_font: f_state
+                      text_color: ${c_dim}
+                      text: ${music_name}
+                  - label:
+                      id: music_title_lbl
+                      align: TOP_MID
+                      y: 136
+                      width: 420
+                      long_mode: SCROLL_CIRCULAR
+                      text_align: CENTER
+                      text_font: f_head
+                      text_color: ${c_text}
+                      text: "…"
+                  - label:
+                      id: music_artist_lbl
+                      align: TOP_MID
+                      y: 184
+                      width: 420
+                      long_mode: DOT
+                      text_align: CENTER
+                      text_font: f_name
+                      text_color: ${c_dim}
+                      text: ""
+                  - label:
+                      id: music_status
+                      align: TOP_MID
+                      y: 222
+                      text_font: f_state
+                      text_color: ${c_blue}
+                      text: ""
+                  - button:
+                      id: music_prev
+                      x: 36
+                      y: 268
+                      width: 120
+                      height: 104
+                      radius: 20
+                      border_width: 0
+                      shadow_width: 0
+                      bg_color: 0x14161C
+                      text_color: ${c_text}
+                      pressed:
+                        bg_color: 0x2A3042
+                      on_click:
+                        - homeassistant.action:
+                            action: media_player.media_previous_track
+                            data:
+                              entity_id: ${music_entity}
+                      widgets:
+                        - label:
+                            align: CENTER
+                            text_font: mdi_40
+                            text: "\U000F04AE"
+                  - button:
+                      id: music_play
+                      x: 172
+                      y: 262
+                      width: 136
+                      height: 116
+                      radius: 58
+                      border_width: 0
+                      shadow_width: 0
+                      bg_color: ${c_amber_bg}
+                      text_color: ${c_amber}
+                      pressed:
+                        bg_color: 0x5A4020
+                      on_click:
+                        - homeassistant.action:
+                            action: media_player.media_play_pause
+                            data:
+                              entity_id: ${music_entity}
+                      widgets:
+                        - label:
+                            id: music_play_icon
+                            align: CENTER
+                            text_font: mdi_64
+                            text: "\U000F040A"
+                  - button:
+                      id: music_next
+                      x: 324
+                      y: 268
+                      width: 120
+                      height: 104
+                      radius: 20
+                      border_width: 0
+                      shadow_width: 0
+                      bg_color: 0x14161C
+                      text_color: ${c_text}
+                      pressed:
+                        bg_color: 0x2A3042
+                      on_click:
+                        - homeassistant.action:
+                            action: media_player.media_next_track
+                            data:
+                              entity_id: ${music_entity}
+                      widgets:
+                        - label:
+                            align: CENTER
+                            text_font: mdi_40
+                            text: "\U000F04AD"
+                  - label:
+                      x: 34
+                      y: 404
+                      text_font: mdi_24
+                      text_color: ${c_dim}
+                      text: "\U000F057F"
+                  - slider:
+                      id: music_vol_slider
+                      x: 76
+                      y: 412
+                      width: 328
+                      height: 12
+                      min_value: 0
+                      max_value: 100
+                      value: 30
+                      bg_color: 0x2A2F3A
+                      indicator:
+                        bg_color: ${c_amber}
+                      knob:
+                        bg_color: 0xFFFFFF
+                        pad_all: 6
+                      on_release:
+                        - homeassistant.action:
+                            action: media_player.volume_set
+                            data:
+                              entity_id: ${music_entity}
+                              volume_level: !lambda return x / 100.0f;
+                  - label:
+                      x: 420
+                      y: 404
+                      text_font: mdi_24
+                      text_color: ${c_dim}
+                      text: "\U000F057E"
+              - id: tile_sensors
+                row: 0
+                column: 4
+                dir: HOR
+                widgets:
+                  - label:
+                      x: 30
+                      y: 62
+                      text_font: ico_ps
+                      text_color: ${c_blue}
+                      text: "${page_s_icon}"
+                  - label:
+                      x: 80
+                      y: 64
+                      text_font: f_head
+                      text_color: ${c_text}
+                      text: ${page_s_title}
+                  - label:
+                      x: 34
+                      y: 116
+                      text_font: f_status
+                      text_color: ${c_dim}
+                      text: "Batteri"
+                  - label:
+                      id: sv_batt
+                      align: TOP_RIGHT
+                      x: -34
+                      y: 116
+                      text_font: f_status
+                      text_color: ${c_text}
+                      text: "–"
+                  - label:
+                      x: 34
+                      y: 142
+                      text_font: f_status
+                      text_color: ${c_dim}
+                      text: "Batterispænding"
+                  - label:
+                      id: sv_bv
+                      align: TOP_RIGHT
+                      x: -34
+                      y: 142
+                      text_font: f_status
+                      text_color: ${c_text}
+                      text: "–"
+                  - label:
+                      x: 34
+                      y: 168
+                      text_font: f_status
+                      text_color: ${c_dim}
+                      text: "USB-spænding"
+                  - label:
+                      id: sv_vbus
+                      align: TOP_RIGHT
+                      x: -34
+                      y: 168
+                      text_font: f_status
+                      text_color: ${c_text}
+                      text: "–"
+                  - label:
+                      x: 34
+                      y: 194
+                      text_font: f_status
+                      text_color: ${c_dim}
+                      text: "Systemspænding"
+                  - label:
+                      id: sv_vsys
+                      align: TOP_RIGHT
+                      x: -34
+                      y: 194
+                      text_font: f_status
+                      text_color: ${c_text}
+                      text: "–"
+                  - label:
+                      x: 34
+                      y: 220
+                      text_font: f_status
+                      text_color: ${c_dim}
+                      text: "PMU temperatur"
+                  - label:
+                      id: sv_pmu
+                      align: TOP_RIGHT
+                      x: -34
+                      y: 220
+                      text_font: f_status
+                      text_color: ${c_text}
+                      text: "–"
+                  - label:
+                      x: 34
+                      y: 246
+                      text_font: f_status
+                      text_color: ${c_dim}
+                      text: "IMU temperatur"
+                  - label:
+                      id: sv_imu
+                      align: TOP_RIGHT
+                      x: -34
+                      y: 246
+                      text_font: f_status
+                      text_color: ${c_text}
+                      text: "–"
+                  - label:
+                      x: 34
+                      y: 272
+                      text_font: f_status
+                      text_color: ${c_dim}
+                      text: "CPU temperatur"
+                  - label:
+                      id: sv_cpu
+                      align: TOP_RIGHT
+                      x: -34
+                      y: 272
+                      text_font: f_status
+                      text_color: ${c_text}
+                      text: "–"
+                  - label:
+                      x: 34
+                      y: 298
+                      text_font: f_status
+                      text_color: ${c_dim}
+                      text: "Hældning (p/r)"
+                  - label:
+                      id: sv_tilt
+                      align: TOP_RIGHT
+                      x: -34
+                      y: 298
+                      text_font: f_status
+                      text_color: ${c_text}
+                      text: "–"
+                  - label:
+                      x: 34
+                      y: 324
+                      text_font: f_status
+                      text_color: ${c_dim}
+                      text: "Acceleration"
+                  - label:
+                      id: sv_acc
+                      align: TOP_RIGHT
+                      x: -34
+                      y: 324
+                      text_font: f_status
+                      text_color: ${c_text}
+                      text: "–"
+                  - label:
+                      x: 34
+                      y: 350
+                      text_font: f_status
+                      text_color: ${c_dim}
+                      text: "Rotation"
+                  - label:
+                      id: sv_gyr
+                      align: TOP_RIGHT
+                      x: -34
+                      y: 350
+                      text_font: f_status
+                      text_color: ${c_text}
+                      text: "–"
+                  - label:
+                      x: 34
+                      y: 376
+                      text_font: f_status
+                      text_color: ${c_dim}
+                      text: "Wi-Fi"
+                  - label:
+                      id: sv_wifi
+                      align: TOP_RIGHT
+                      x: -34
+                      y: 376
+                      text_font: f_status
+                      text_color: ${c_text}
+                      text: "–"
+                  - label:
+                      x: 34
+                      y: 402
+                      text_font: f_status
+                      text_color: ${c_dim}
+                      text: "RTC tid"
+                  - label:
+                      id: sv_rtc
+                      align: TOP_RIGHT
+                      x: -34
+                      y: 402
+                      text_font: f_status
+                      text_color: ${c_text}
+                      text: "–"
+                  - label:
+                      x: 34
+                      y: 428
+                      text_font: f_status
+                      text_color: ${c_dim}
+                      text: "Oppetid"
+                  - label:
+                      id: sv_up
+                      align: TOP_RIGHT
+                      x: -34
+                      y: 428
+                      text_font: f_status
+                      text_color: ${c_text}
+                      text: "–"
+
+# ---------------------------------------------------------------------------
+#  Scripts
+# ---------------------------------------------------------------------------
+script:
+  # Paint a tile from the HA state of its entity
+  - id: paint_tile
+    mode: parallel
+    parameters:
+      btn: string
+    then:
+      - lambda: |-
+          struct T { const char *k; lv_obj_t *b; lv_obj_t *s; esphome::homeassistant::HomeassistantBinarySensor *h; };
+          T tiles[] = {
+            {"k1", id(k1_btn), id(k1_state), id(k1_ha)}, {"k2", id(k2_btn), id(k2_state), id(k2_ha)},
+            {"k3", id(k3_btn), id(k3_state), id(k3_ha)}, {"k4", id(k4_btn), id(k4_state), id(k4_ha)},
+            {"l1", id(l1_btn), id(l1_state), id(l1_ha)}, {"l2", id(l2_btn), id(l2_state), id(l2_ha)},
+            {"l3", id(l3_btn), id(l3_state), id(l3_ha)}, {"l4", id(l4_btn), id(l4_state), id(l4_ha)},
+          };
+          for (auto &t : tiles) {
+            if (btn != t.k) continue;
+            if (!t.h->has_state()) {
+              lv_obj_remove_state(t.b, LV_STATE_CHECKED);
+              lv_label_set_text(t.s, "${txt_unavail}");
+              lv_obj_set_style_text_color(t.s, lv_color_hex(0x555555), 0);
+            } else if (t.h->state) {
+              lv_obj_add_state(t.b, LV_STATE_CHECKED);
+              lv_label_set_text(t.s, "${txt_on}");
+              lv_obj_set_style_text_color(t.s, lv_color_hex(${c_amber}), 0);
+            } else {
+              lv_obj_remove_state(t.b, LV_STATE_CHECKED);
+              lv_label_set_text(t.s, "${txt_off}");
+              lv_obj_set_style_text_color(t.s, lv_color_hex(${c_off_txt}), 0);
+            }
+          }
+
+  # ---------------- power management ----------------
+  - id: screen_wake
+    then:
+      - lambda: id(last_activity) = millis();
+      - if:
+          condition:
+            lambda: return id(screen_state) != 0;
+          then:
+            - lambda: id(screen_state) = 0;
+            - lvgl.resume:
+            - light.turn_on:
+                id: screen_light
+                brightness: !lambda |-
+                  return id(saver).state ? 0.2f : 1.0f;
+                transition_length: 250ms
+
+  - id: screen_dim
+    then:
+      - lambda: id(screen_state) = 1;
+      - light.turn_on:
+          id: screen_light
+          brightness: !lambda |-
+            return id(saver).state ? 0.08f : 0.12f;
+          transition_length: 1s
+
+  - id: screen_off
+    then:
+      - lambda: id(screen_state) = 2;
+      - lvgl.tileview.select:
+          id: tv
+          tile_id: tile_face
+          animated: false
+      - light.turn_off:
+          id: screen_light
+          transition_length: 500ms
+      - delay: 600ms
+      - if:
+          condition:
+            lambda: return id(screen_state) == 2;
+          then:
+            - lvgl.pause:
+
+  - id: amp_off_later
+    mode: restart
+    then:
+      - delay: 3s
+      - if:
+          condition:
+            and:
+              - not:
+                  media_player.is_playing:
+              - not:
+                  media_player.is_announcing:
+              - not:
+                  voice_assistant.is_running:
+          then:
+            - switch.turn_off: speaker_amp
+
+  # Wake word runs on USB always; on battery only if "Vækkeord på batteri" is on
+  - id: apply_wake_word
+    then:
+      - if:
+          condition:
+            and:
+              - api.connected:
+              - switch.is_off: mute
+              - not:
+                  voice_assistant.is_running:
+              - or:
+                  - binary_sensor.is_on: usb_power
+                  - switch.is_on: ww_on_battery
+          then:
+            - micro_wake_word.start:
+          else:
+            - if:
+                condition:
+                  not:
+                    voice_assistant.is_running:
+                then:
+                  - micro_wake_word.stop:
+
+  - id: update_clock
+    then:
+      - lvgl.label.update:
+          id: sb_time
+          text: !lambda |-
+            auto t = id(ha_time).now();
+            if (!t.is_valid()) t = id(rtc).now();
+            return t.is_valid() ? t.strftime("%H:%M") : std::string("--:--");
+
+  # "Sparer · 20 %" / "Normal · 100 %"
+  - id: update_status_left
+    then:
+      - lvgl.label.update:
+          id: sb_left
+          text: !lambda |-
+            auto v = id(screen_light).current_values;
+            int pct = v.is_on() ? (int) roundf(v.get_brightness() * 100.0f) : 0;
+            return str_sprintf("%s · %d %%", id(saver).state ? "Sparer" : "Normal", pct);
+
+  - id: update_battery
+    then:
+      - lambda: |-
+          float p = id(battery_level).state;
+          bool chg = id(charging).state;
+          if (std::isnan(p)) {                       // no battery fitted
+            lv_label_set_text(id(sb_batt_txt), "");
+            lv_obj_set_hidden(id(sb_batt), true);
+            lv_obj_set_hidden(id(sb_batt_nub), true);
+            return;
+          }
+          lv_obj_set_hidden(id(sb_batt), false);
+          lv_obj_set_hidden(id(sb_batt_nub), false);
+          lv_label_set_text(id(sb_batt_txt), str_sprintf("%.0f%%", p).c_str());
+          lv_obj_set_width(id(sb_batt_fill), std::max(3, (int) (p * 26.0f / 100.0f)));
+          uint32_t c = chg ? 0x3DDC84 : (p <= 15 ? 0xFF4040 : (p <= 30 ? 0xF4C430 : 0xD8D8D8));
+          lv_obj_set_style_bg_color(id(sb_batt_fill), lv_color_hex(c), 0);
+
+  # ---------------- funny faces ----------------
+  - id: set_expr
+    mode: restart
+    parameters:
+      e: int
+    then:
+      - lambda: |-
+          id(expr) = e;
+          auto vis = [](lv_obj_t *o, bool v) { lv_obj_set_hidden(o, !v); };
+          auto hgt = [](lv_obj_t *o, int32_t to) {
+            lv_anim_t a;
+            lv_anim_init(&a);
+            lv_anim_set_var(&a, o);
+            lv_anim_set_duration(&a, 180);
+            lv_anim_set_path_cb(&a, lv_anim_path_ease_in_out);
+            lv_anim_set_values(&a, lv_obj_get_height(o), to);
+            lv_anim_set_exec_cb(&a, [](void *v, int32_t val) { lv_obj_set_height((lv_obj_t *) v, val); });
+            lv_anim_start(&a);
+          };
+          auto pupils = [](int32_t x, int32_t y, int32_t sz) {
+            lv_obj_t *p[] = {id(pupil_l), id(pupil_r)};
+            for (auto o : p) {
+              lv_anim_delete(o, nullptr);
+              lv_obj_set_size(o, sz, sz);
+              lv_obj_set_pos(o, x, y);
+            }
+          };
+          // ---- reset to a neutral face
+          lv_obj_t *hide_all[] = {id(mouth_smile), id(mouth_grin), id(mouth_frown), id(mouth_open), id(mouth_flat),
+                                  id(tongue), id(zzz), id(heart_l), id(heart_r), id(happy_l), id(happy_r),
+                                  id(brow_l), id(brow_r), id(blush_l), id(blush_r),
+                                  id(dz_l1), id(dz_l2), id(dz_r1), id(dz_r2)};
+          for (auto o : hide_all) vis(o, false);
+          vis(id(eye_l), true);  vis(id(eye_r), true);
+          vis(id(pupil_l), true); vis(id(pupil_r), true);
+          lv_obj_set_style_transform_rotation(id(brow_l), 0, 0);
+          lv_obj_set_style_transform_rotation(id(brow_r), 0, 0);
+          lv_obj_set_y(id(brow_l), -118); lv_obj_set_y(id(brow_r), -118);
+          lv_obj_set_x(id(mouth_flat), 0);
+          lv_obj_set_x(id(face_area), 0);
+          lv_obj_set_y(id(tongue), 118);
+          pupils(0, 12, 62);
+          int32_t hl = 150, hr = 150;
+          // ---- apply
+          switch (e) {
+            case 1:   // laugh  ^ ^
+              vis(id(eye_l), false); vis(id(eye_r), false);
+              vis(id(happy_l), true); vis(id(happy_r), true);
+              vis(id(mouth_grin), true); vis(id(tongue), true); lv_obj_set_y(id(tongue), 112);
+              vis(id(blush_l), true); vis(id(blush_r), true);
+              break;
+            case 2:   // sleepy
+              hl = hr = 26;
+              vis(id(pupil_l), false); vis(id(pupil_r), false);
+              vis(id(mouth_flat), true);
+              vis(id(zzz), true);
+              break;
+            case 3:   // surprised
+              pupils(0, 0, 34);
+              vis(id(brow_l), true); vis(id(brow_r), true);
+              lv_obj_set_y(id(brow_l), -140); lv_obj_set_y(id(brow_r), -140);
+              vis(id(mouth_open), true);
+              break;
+            case 4:   // in love
+              vis(id(pupil_l), false); vis(id(pupil_r), false);
+              vis(id(heart_l), true); vis(id(heart_r), true);
+              vis(id(mouth_smile), true);
+              vis(id(blush_l), true); vis(id(blush_r), true);
+              break;
+            case 5:   // wink + tongue
+              hl = 12;
+              vis(id(pupil_l), false);
+              vis(id(mouth_smile), true); vis(id(tongue), true);
+              break;
+            case 6:   // suspicious side-eye
+              hl = hr = 76;
+              pupils(36, 0, 62);
+              vis(id(brow_r), true);
+              lv_obj_set_y(id(brow_r), -96);
+              lv_obj_set_style_transform_rotation(id(brow_r), -120, 0);
+              vis(id(mouth_flat), true); lv_obj_set_x(id(mouth_flat), 30);
+              break;
+            case 7:   // grumpy
+              hl = hr = 112;
+              pupils(0, -2, 62);
+              vis(id(brow_l), true); vis(id(brow_r), true);
+              lv_obj_set_y(id(brow_l), -96); lv_obj_set_y(id(brow_r), -96);
+              lv_obj_set_style_transform_rotation(id(brow_l), 220, 0);
+              lv_obj_set_style_transform_rotation(id(brow_r), -220, 0);
+              vis(id(mouth_frown), true);
+              break;
+            case 8:   // dizzy: spiral eyes, wobbling face, tongue out
+              vis(id(pupil_l), false); vis(id(pupil_r), false);
+              vis(id(dz_l1), true); vis(id(dz_l2), true); vis(id(dz_r1), true); vis(id(dz_r2), true);
+              vis(id(mouth_open), true); vis(id(tongue), true); lv_obj_set_y(id(tongue), 138);
+              break;
+            default:  // 0 happy
+              vis(id(mouth_smile), true);
+              break;
+          }
+          hgt(id(eye_l), hl);
+          hgt(id(eye_r), hr);
+
+  # Happy by day, sleepy at night
+  - id: go_base
+    then:
+      - script.execute:
+          id: set_expr
+          e: !lambda |-
+            auto t = id(ha_time).now();
+            if (!t.is_valid()) t = id(rtc).now();
+            if (!t.is_valid()) return 0;
+            const int h = t.hour;
+            const bool night = (${night_from} > ${night_to}) ? (h >= ${night_from} || h < ${night_to})
+                                                           : (h >= ${night_from} && h < ${night_to});
+            return night ? 2 : 0;
+
+  # A random funny face for a few seconds
+  - id: mood_flash
+    mode: single
+    then:
+      - lambda: |-
+          static const int moods[] = {1, 3, 4, 5, 6, 7, 1, 5};
+          int e = moods[random_uint32() % 8];
+          if (e == id(expr)) e = (e == 1) ? 5 : 1;
+          id(mood_target) = e;
+      - script.execute:
+          id: set_expr
+          e: !lambda return id(mood_target);
+      - delay: !lambda return ${mood_hold_s} * 1000;
+      - if:
+          condition:
+            lambda: return id(expr) == id(mood_target) && id(va_phase) == 0;
+          then:
+            - script.execute: go_base
+
+  # Long press on the face: step through all faces
+  - id: demo_next
+    mode: restart
+    then:
+      - lambda: id(mood_target) = (id(expr) + 1) % 9;
+      - script.execute:
+          id: set_expr
+          e: !lambda return id(mood_target);
+      - delay: 6s
+      - if:
+          condition:
+            lambda: return id(expr) == id(mood_target) && id(va_phase) == 0;
+          then:
+            - script.execute: go_base
+
+  # Move both pupils (relative to eye centre) with easing
+  - id: look
+    mode: restart
+    parameters:
+      lx: int
+      ly: int
+      ms: int
+    then:
+      - lambda: |-
+          auto mv = [](lv_obj_t *o, int32_t x, int32_t y, uint32_t d) {
+            lv_anim_t a;
+            lv_anim_init(&a);
+            lv_anim_set_var(&a, o);
+            lv_anim_set_duration(&a, d);
+            lv_anim_set_path_cb(&a, lv_anim_path_ease_in_out);
+            lv_anim_set_values(&a, lv_obj_get_x_aligned(o), x);
+            lv_anim_set_exec_cb(&a, [](void *v, int32_t val) { lv_obj_set_x((lv_obj_t *) v, val); });
+            lv_anim_start(&a);
+            lv_anim_set_values(&a, lv_obj_get_y_aligned(o), y);
+            lv_anim_set_exec_cb(&a, [](void *v, int32_t val) { lv_obj_set_y((lv_obj_t *) v, val); });
+            lv_anim_start(&a);
+          };
+          mv(id(pupil_l), lx, ly, ms);
+          mv(id(pupil_r), lx, ly, ms);
+
+  # Animate eye height (blink / sleepy)
+  - id: eye_height
+    mode: queued
+    parameters:
+      h: int
+      ms: int
+    then:
+      - lambda: |-
+          auto sz = [](lv_obj_t *o, int32_t to, uint32_t d) {
+            lv_anim_t a;
+            lv_anim_init(&a);
+            lv_anim_set_var(&a, o);
+            lv_anim_set_duration(&a, d);
+            lv_anim_set_path_cb(&a, lv_anim_path_ease_in_out);
+            lv_anim_set_values(&a, lv_obj_get_height(o), to);
+            lv_anim_set_exec_cb(&a, [](void *v, int32_t val) { lv_obj_set_height((lv_obj_t *) v, val); });
+            lv_anim_start(&a);
+          };
+          sz(id(eye_l), h, ms);
+          sz(id(eye_r), h, ms);
+      - delay: !lambda return ms + 20;
+
+  - id: blink
+    mode: single
+    then:
+      - script.execute:
+          id: eye_height
+          h: 12
+          ms: 80
+      - delay: 130ms
+      - script.execute:
+          id: eye_height
+          h: 150
+          ms: 110
+
+  # Talking mouth while the reply plays
+  - id: talk
+    mode: restart
+    then:
+      - while:
+          condition:
+            lambda: return id(va_phase) == 3;
+          then:
+            - lvgl.widget.hide: mouth_smile
+            - lvgl.widget.show: mouth_open
+            - delay: 170ms
+            - lvgl.widget.hide: mouth_open
+            - lvgl.widget.show: mouth_smile
+            - delay: 130ms
+
+  # Face expression for each voice phase
+  - id: face_phase
+    mode: restart
+    parameters:
+      p: int
+    then:
+      - lambda: id(va_phase) = p;
+      - script.execute:
+          id: set_expr
+          e: 0
+      - if:
+          condition:
+            lambda: return p >= 1 && p <= 4;
+          then:
+            - script.execute: screen_wake
+      - lvgl.widget.hide: [mouth_open, mouth_flat]
+      - lvgl.widget.show: mouth_smile
+      - if:
+          condition:
+            lambda: return p != 5;
+          then:
+            - script.execute:
+                id: eye_height
+                h: 150
+                ms: 150
+      - if:
+          condition:
+            lambda: return p >= 1 && p <= 4;
+          then:
+            - lvgl.tileview.select:
+                id: tv
+                tile_id: tile_face
+                animated: true
+      - lvgl.widget.update:
+          id: [eye_l, eye_r]
+          border_width: !lambda |-
+            return (p >= 1 && p <= 4) ? 8 : 0;
+          border_color: !lambda |-
+            switch (p) {
+              case 2: return lv_color_hex(0xFFB020);
+              case 3: return lv_color_hex(0x2ECC71);
+              case 4: return lv_color_hex(0xFF3030);
+              default: return lv_color_hex(${c_blue});
+            }
+      - if:
+          condition:
+            lambda: return p == 0;
+          then:
+            - script.execute: go_base
+      - if:
+          condition:
+            lambda: return p == 1;
+          then:
+            - lvgl.widget.hide: mouth_smile
+            - lvgl.widget.show: mouth_open
+            - script.execute:
+                id: look
+                lx: 0
+                ly: 0
+                ms: 200
+      - if:
+          condition:
+            lambda: return p == 2;
+          then:
+            - lvgl.widget.hide: mouth_smile
+            - lvgl.widget.show: mouth_flat
+            - script.execute:
+                id: look
+                lx: 26
+                ly: -34
+                ms: 350
+      - if:
+          condition:
+            lambda: return p == 3;
+          then:
+            - script.execute:
+                id: look
+                lx: 0
+                ly: 8
+                ms: 250
+            - script.execute: talk
+      - if:
+          condition:
+            lambda: return p == 4 || p == 5;
+          then:
+            - lvgl.widget.hide: mouth_smile
+            - lvgl.widget.show: mouth_flat
+            - script.execute:
+                id: look
+                lx: 0
+                ly: 30
+                ms: 350
+      - if:
+          condition:
+            lambda: return p == 5;
+          then:
+            - script.execute:
+                id: eye_height
+                h: 64
+                ms: 400
+
+  - id: back_to_idle
+    then:
+      - if:
+          condition:
+            switch.is_on: mute
+          then:
+            - script.execute:
+                id: face_phase
+                p: 5
+          else:
+            - script.execute:
+                id: face_phase
+                p: 0
+            - script.execute: apply_wake_word
+      - delay: 6s
+      - if:
+          condition:
+            lambda: return id(va_phase) == 0;
+          then:
+            - lvgl.label.update:
+                id: va_text
+                text: ""
+
+  - id: toggle_assist
+    then:
+      - if:
+          condition:
+            lambda: return millis() >= id(wake_guard_until);   # ignore the tap that woke the screen
+          then:
+            - if:
+                condition: voice_assistant.is_running
+                then:
+                  - voice_assistant.stop:
+                else:
+                  - if:
+                      condition:
+                        and:
+                          - api.connected
+                          - switch.is_off: mute
+                      then:
+                        - media_player.speaker.play_on_device_media_file:
+                            media_file: wake_sound
+                            announcement: true
+                        - delay: 300ms
+                        - voice_assistant.start:
+
+# Idle life: look around and blink
+interval:
+  # AXP2101 status, polled slowly (template lambdas would poll every loop)
+  - interval: 5s
+    then:
+      - lambda: |-
+          auto st = id(axp2101).read_byte(0x00);      // bit5 = VBUS good
+          if (st.has_value()) id(usb_power).publish_state(*st & 0x20);
+          auto cs = id(axp2101).read_byte(0x01);      // bits 6:5 = 01 -> charging
+          if (cs.has_value()) id(charging).publish_state(((*cs >> 5) & 0x03) == 0x01);
+  # Screen power manager: dim, then off, shorter timeouts on battery
+  - interval: 1s
+    then:
+      - lambda: |-
+          if (id(va_phase) >= 1 && id(va_phase) <= 4) id(last_activity) = millis();
+      - if:
+          condition:
+            lambda: |-
+              const bool usb = id(usb_power).state;
+              const uint32_t off_s = usb ? ${usb_off_s} : ${bat_off_s};
+              return off_s > 0 && id(screen_state) != 2 && (millis() - id(last_activity)) >= off_s * 1000;
+          then:
+            - script.execute: screen_off
+          else:
+            - if:
+                condition:
+                  lambda: |-
+                    const bool usb = id(usb_power).state;
+                    const uint32_t dim_s = usb ? ${usb_dim_s} : ${bat_dim_s};
+                    return dim_s > 0 && id(screen_state) == 0 && (millis() - id(last_activity)) >= dim_s * 1000;
+                then:
+                  - script.execute: screen_dim
+  # Face tick: eyes follow the IMU, shake -> dizzy, plus heart / Zzz / spiral animations
+  - interval: 40ms
+    then:
+      - lambda: |-
+          static float bx = NAN, by = NAN, px = 0, py = 12, t = 0;
+          static uint32_t last_move = 0, dizzy_until = 0;
+          static bool was_dizzy = false;
+          const uint32_t now = millis();
+          t += 0.04f;
+          float ax = id(acc_x).get_raw_state(), ay = id(acc_y).get_raw_state();
+          float gx = id(gyr_x).get_raw_state(), gy = id(gyr_y).get_raw_state(), gz = id(gyr_z).get_raw_state();
+          const bool imu_ok = !(std::isnan(ax) || std::isnan(ay) || std::isnan(gx) || std::isnan(gy) || std::isnan(gz));
+          const float gmag = imu_ok ? sqrtf(gx * gx + gy * gy + gz * gz) : 0.0f;
+
+          // pick-up / movement wakes the screen
+          if (gmag > 3 * ${gyro_wake_dps} && id(screen_state) != 0) id(screen_wake).execute();
+          else if (gmag > ${gyro_wake_dps}) id(last_activity) = millis();
+          if (id(screen_state) == 2) return;              // nothing to draw while off
+
+          // expression animations
+          const int e = id(expr);
+          if (e == 4) {                                    // beating hearts
+            int32_t sc = 256 + (int32_t) (34.0f * fabsf(sinf(t * 5.0f)));
+            lv_obj_set_style_transform_scale(id(heart_l), sc, 0);
+            lv_obj_set_style_transform_scale(id(heart_r), sc, 0);
+          } else if (e == 2) {                             // floating Zzz
+            float f = fmodf(t, 2.4f) / 2.4f;
+            lv_obj_set_y(id(zzz), (int32_t) (-110 - 46 * f));
+            lv_obj_set_style_opa(id(zzz), (lv_opa_t) (255 * (1.0f - f)), 0);
+          } else if (e == 8) {                             // spinning spirals + wobble
+            int32_t r = (int32_t) (t * 520.0f) % 360;
+            lv_arc_set_rotation(id(dz_l1), r);
+            lv_arc_set_rotation(id(dz_l2), 360 - (r * 2) % 360);
+            lv_arc_set_rotation(id(dz_r1), 360 - r);
+            lv_arc_set_rotation(id(dz_r2), (r * 2) % 360);
+            lv_obj_set_x(id(face_area), (int32_t) (12.0f * sinf(t * 9.0f)));
+          }
+
+          if (!imu_ok) return;
+          if (id(va_phase) != 0) { bx = NAN; id(face_following) = false; return; }
+          if (std::isnan(bx)) { bx = ax; by = ay; }
+          if (gmag > ${gyro_wake_dps}) last_move = now;
+
+          // hard shake -> dizzy face
+          if (gmag > ${gyro_dizzy_dps}) dizzy_until = now + 2600;
+          const bool dizzy = now < dizzy_until;
+          if (dizzy && !was_dizzy) { id(face_following) = false; id(set_expr).execute(8); }
+          if (!dizzy && was_dizzy) { id(go_base).execute(); last_move = now; }
+          was_dizzy = dizzy;
+          if (dizzy) return;
+
+          const bool still = (now - last_move) > 3000;
+          if (still) {                                    // slowly accept the new resting angle
+            bx += (ax - bx) * 0.02f;
+            by += (ay - by) * 0.02f;
+          }
+          if (still && !id(face_following)) return;
+          if (!still && e != 0 && !id(face_following)) {  // moved while pulling a face -> back to normal eyes
+            id(set_expr).execute(0);
+          }
+          float tx, ty;
+          if (still) {                                    // ease back to centre, then hand over
+            tx = 0; ty = 12;
+            if (fabsf(px) < 1.5f && fabsf(py - 12) < 1.5f) { id(face_following) = false; id(go_base).execute(); return; }
+          } else {
+            // IMU is mounted rotated 90°: its Y axis is screen-horizontal, X is screen-vertical
+            tx = ${tilt_sign_x} * (ay - by) * 95.0f + ${spin_sign} * gz * 0.10f;
+            ty = 12.0f + ${tilt_sign_y} * (ax - bx) * 95.0f;
+          }
+          if (!id(face_following)) {                      // take over from the look-around animation
+            lv_anim_delete(id(pupil_l), nullptr);
+            lv_anim_delete(id(pupil_r), nullptr);
+            px = lv_obj_get_x_aligned(id(pupil_l));
+            py = lv_obj_get_y_aligned(id(pupil_l));
+            id(face_following) = true;
+          }
+          tx = std::clamp(tx, -40.0f, 40.0f);
+          ty = std::clamp(ty, -34.0f, 44.0f);
+          px += (tx - px) * 0.35f;
+          py += (ty - py) * 0.35f;
+          lv_obj_set_x(id(pupil_l), (int32_t) px);
+          lv_obj_set_y(id(pupil_l), (int32_t) py);
+          lv_obj_set_x(id(pupil_r), (int32_t) px);
+          lv_obj_set_y(id(pupil_r), (int32_t) py);
+  - interval: 1s
+    then:
+      - lvgl.label.update:
+          id: sv_rtc
+          text: !lambda |-
+            auto t = id(rtc).now();
+            return t.is_valid() ? t.strftime("%H:%M:%S") : std::string("ikke sat");
+  - interval: 2700ms
+    then:
+      - if:
+          condition:
+            lambda: return id(va_phase) == 0 && id(expr) == 0 && !id(face_following) && id(screen_state) != 2;
+          then:
+            - script.execute:
+                id: look
+                lx: !lambda |-
+                  static const int8_t xs[] = {0, -32, 32, -20, 24, 0, 0};
+                  return xs[random_uint32() % 7];
+                ly: !lambda |-
+                  static const int8_t ys[] = {12, 8, 16, -18, 28, 30, -6};
+                  return ys[random_uint32() % 7];
+                ms: 380
+  - interval: 4300ms
+    then:
+      - if:
+          condition:
+            lambda: |-
+              const int e = id(expr);
+              return (id(va_phase) == 0 || id(va_phase) == 3) && (e == 0 || e == 3 || e == 4) && id(screen_state) != 2;
+          then:
+            - delay: !lambda return random_uint32() % 2500;
+            - script.execute: blink
+  # Random funny faces now and then
+  - interval: ${mood_every_s}s
+    then:
+      - if:
+          condition:
+            lambda: |-
+              return id(va_phase) == 0 && id(screen_state) == 0 && !id(face_following)
+                     && (id(expr) == 0 || id(expr) == 2) && (random_uint32() % 100) < ${mood_chance};
+          then:
+            - script.execute: mood_flash
+  # Switch between day (happy) and night (sleepy) face
+  - interval: 60s
+    then:
+      - if:
+          condition:
+            lambda: return id(va_phase) == 0 && (id(expr) == 0 || id(expr) == 2) && !id(face_following);
+          then:
+            - script.execute: go_base
